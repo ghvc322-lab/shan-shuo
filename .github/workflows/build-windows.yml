@@ -8,8 +8,6 @@ on:
         required: true
         default: "v1.0.0"
   push:
-    tags:
-      - "v*"
     branches:
       - "main"
 
@@ -19,7 +17,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || startsWith(github.event.head_commit.message, 'release:')
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'release:')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,7 +33,27 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Download offline models
-        run: python scripts/download_models.py --base-url https://huggingface.co
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "models/sense-voice" | Out-Null
+          $files = @(
+            [pscustomobject]@{ out = "models/sense-voice/model.int8.onnx"; minBytes = 200000000; urls = @("https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx", "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx") },
+            [pscustomobject]@{ out = "models/sense-voice/tokens.txt"; minBytes = 100000; urls = @("https://hf-mirror.com/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt", "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt") },
+            [pscustomobject]@{ out = "models/silero_vad.onnx"; minBytes = 1000000; urls = @("https://hf-mirror.com/mgonzs13/silero-vad-onnx/resolve/main/silero_vad.onnx", "https://huggingface.co/mgonzs13/silero-vad-onnx/resolve/main/silero_vad.onnx") }
+          )
+          foreach ($f in $files) {
+            $ok = $false
+            foreach ($u in $f.urls) {
+              Write-Host "Downloading $($f.out) from $u"
+              curl.exe -fL --connect-timeout 30 --max-time 900 --retry 5 --retry-all-errors -o $f.out $u
+              if ($LASTEXITCODE -eq 0 -and (Test-Path $f.out)) {
+                $size = (Get-Item $f.out).Length
+                Write-Host "Size: $size bytes"
+                if ($size -ge $f.minBytes) { $ok = $true; break }
+              }
+            }
+            if (-not $ok) { throw "Failed to download valid model file: $($f.out)" }
+          }
 
       - name: Build portable EXE package
         run: python scripts/build.py
@@ -57,12 +75,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISPATCH_TAG: ${{ inputs.tag_name }}
           EVENT_NAME: ${{ github.event_name }}
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
         run: |
           $tag = "v1.0.0"
           if ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:DISPATCH_TAG) { $tag = $env:DISPATCH_TAG }
-          elseif ($env:REF_TYPE -eq "tag" -and $env:REF_NAME) { $tag = $env:REF_NAME }
           Write-Host "Publishing release tag: $tag"
 
           $notes = @"
