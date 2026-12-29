@@ -1,10 +1,16 @@
 # -*- coding: utf-8 -*-
 """用代码绘制应用图标并导出 app.ico（PNG 内嵌 ICO 格式，Windows Vista+ 原生支持）。"""
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QByteArray, Qt
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QApplication
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 

@@ -7,6 +7,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DIST_APP_DIR = ROOT_DIR / "dist" / "闪说"
 
@@ -30,7 +36,7 @@ def main() -> int:
     subprocess.check_call([sys.executable, str(ROOT_DIR / "scripts" / "make_icon.py")])
 
     cmd = [
-        sys.executable, "-m", "PyInstaller",
+        sys.executable, "-X", "utf8", "-m", "PyInstaller",
         "--noconfirm", "--windowed", "--onedir",
         "--name", "闪说",
         "--icon", str(ROOT_DIR / "app.ico"),
@@ -45,17 +51,17 @@ def main() -> int:
         "--specpath", str(ROOT_DIR),
         str(ROOT_DIR / "src" / "main.py"),
     ])
-    print("执行 PyInstaller 打包…")
+    print("执行 PyInstaller 打包…", flush=True)
     subprocess.check_call(cmd)
 
-    print("复制模型与使用说明到输出目录…")
+    print("复制模型与使用说明到输出目录…", flush=True)
     models_dst = DIST_APP_DIR / "models"
     if models_dst.exists():
         shutil.rmtree(models_dst)
     shutil.copytree(ROOT_DIR / "models", models_dst)
     shutil.copy2(ROOT_DIR / "使用说明.txt", DIST_APP_DIR / "使用说明.txt")
 
-    print(f"\n打包完成：{DIST_APP_DIR / '闪说.exe'}")
+    print(f"\n打包完成：{DIST_APP_DIR / '闪说.exe'}" if False else f"\n打包完成：{DIST_APP_DIR / '闪说.exe'}")
     print(f"整个「{DIST_APP_DIR.name}」文件夹即可拷贝到任意 Windows 电脑直接运行。")
     return 0
 
