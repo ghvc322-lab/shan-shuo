@@ -61,7 +61,7 @@ def main() -> int:
     shutil.copytree(ROOT_DIR / "models", models_dst)
     shutil.copy2(ROOT_DIR / "使用说明.txt", DIST_APP_DIR / "使用说明.txt")
 
-    print(f"\n打包完成：{DIST_APP_DIR / '闪说.exe'}" if False else f"\n打包完成：{DIST_APP_DIR / '闪说.exe'}")
+    print(f"\n打包完成：{DIST_APP_DIR / '闪说.exe'}")
     print(f"整个「{DIST_APP_DIR.name}」文件夹即可拷贝到任意 Windows 电脑直接运行。")
     return 0
 
