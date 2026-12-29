@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# 本地模型文件（体积较大，用 scripts/download_models.py 下载）
+models/
+
+# 构建生成的图标
+/app.ico
+
+# 测试与临时文件
+*.wav
+screenshot_*.png
+.DS_Store
