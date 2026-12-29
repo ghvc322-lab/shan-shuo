@@ -1,0 +1,44 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Download offline models
+        run: python scripts/download_models.py --base-url https://huggingface.co
+
+      - name: Build portable EXE package
+        run: python scripts/build.py
+
+      - name: Compress portable folder
+        shell: pwsh
+        run: Compress-Archive -Path "dist/闪说" -DestinationPath "shan-shuo-windows-portable.zip" -CompressionLevel Optimal
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shan-shuo-windows-portable
+          path: shan-shuo-windows-portable.zip
+          retention-days: 30
