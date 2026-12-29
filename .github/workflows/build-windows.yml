@@ -2,16 +2,24 @@ name: Build Windows EXE
 
 on:
   workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "要发布的 Release 标签名（例如 v1.0.1）"
+        required: true
+        default: "v1.0.0"
   push:
     tags:
       - "v*"
+    branches:
+      - "main"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: windows-latest
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || startsWith(github.event.head_commit.message, 'release:')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -42,3 +50,47 @@ jobs:
           name: shan-shuo-windows-portable
           path: shan-shuo-windows-portable.zip
           retention-days: 30
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISPATCH_TAG: ${{ inputs.tag_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $tag = "v1.0.0"
+          if ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:DISPATCH_TAG) { $tag = $env:DISPATCH_TAG }
+          elseif ($env:REF_TYPE -eq "tag" -and $env:REF_NAME) { $tag = $env:REF_NAME }
+          Write-Host "Publishing release tag: $tag"
+
+          $notes = @"
+          ## 闪说语音（Windows 本地离线语音输入工具）
+
+          **免安装 Python、内置离线模型，下载解压即用。**
+
+          ### 下载与使用
+          1. 下载下方附件 **`shan-shuo-windows-portable.zip`**（约 220 MB，已内置 SenseVoice 离线模型）。
+          2. 完整解压到任意文件夹（**不要只把 exe 单独拷出来**，需保持 `models` 文件夹与 `闪说.exe` 在一起）。
+          3. 双击文件夹里的 **`闪说.exe`**，首次加载模型约 1～2 秒。
+          4. 光标点到你想输入文字的对话框（微信、QQ、Word、网页等），按 **`Alt+V`**（或 `F8`），或点击悬浮条上的麦克风按钮开始说话；说完停顿约 0.8 秒自动把文字打进去。
+          5. 录音过程中按 **`Esc`** 可取消本次语音（不上屏）。
+
+          ### 功能亮点
+          - 本地离线识别（SenseVoice Small int8 + Silero VAD），不联网、不上传语音、无 API 费用。
+          - 悬浮窗不抢输入框光标焦点；默认直接模拟键盘打字，不占剪贴板。
+          - 支持停顿自动结束、连续听写逐句上屏、可自定义全局热键、麦克风切换与电平测试、识别历史。
+
+          ### 常见问题
+          - **说话没反应**：先检查耳机物理静音键，再进设置 → 切换麦克风 → 点「测试麦克风」看绿条是否跳动。
+          - **往管理员权限运行的软件里打字没反应**：右键「以管理员身份运行」`闪说.exe`。
+          "@
+
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+              gh release upload $tag "shan-shuo-windows-portable.zip" --clobber
+              gh release edit $tag --title "闪说语音 $tag（Windows 便携版）" --notes $notes
+          } else {
+              gh release create $tag "shan-shuo-windows-portable.zip" --target main --title "闪说语音 $tag（Windows 便携版）" --notes $notes
+          }

@@ -23,12 +23,12 @@
 
 ## 🚀 使用方式
 
-### 方式一：直接运行打包好的程序（推荐普通用户）
-1. 打开本仓库的 **Actions → Build Windows EXE → Run workflow** 手动构建一次，构建完成后在该次运行页面的 **Artifacts** 里下载 `shan-shuo-windows-portable.zip`；
-2. 解压到任意目录，双击里面的 **`闪说.exe`** 即可使用（`models` 文件夹需与 exe 保持同级）；
-3. 桌面上会出现屏幕下方悬浮条，首次启动模型加载约 1～2 秒，之后常驻秒出字。
+### 方式一：直接下载打包好的便携版（推荐）
+1. 打开本仓库的 **[Releases 下载页](https://github.com/ghvc322-lab/shan-shuo/releases/latest)**；
+2. 下载 Assets 里的 **`shan-shuo-windows-portable.zip`**（已内置离线模型，无需安装 Python）；
+3. 完整解压到任意目录，双击里面的 **`闪说.exe`** 即可使用（请保持 `models` 文件夹与 exe 同级）。
 
-也可以本地自行打包：见下方「本地开发与打包」。
+也可以在 **Actions → Build Windows EXE** 手动触发一次云端构建，在该次运行的 Artifacts 里下载同名压缩包；或本地自行打包（见下方「本地开发与打包」）。
 
 ### 方式二：从源码运行
 环境要求：**Windows 10 / 11**、**Python 3.10 ~ 3.13（64 位，推荐 3.12/3.13）**。
@@ -77,7 +77,7 @@ shan-shuo/
 │   ├── make_icon.py        # 代码绘制应用图标并导出 .ico
 │   └── build.py            # PyInstaller 一键打包脚本
 ├── .github/workflows/
-│   └── build-windows.yml   # GitHub Actions 云端自动构建 Windows 便携包
+│   └── build-windows.yml   # GitHub Actions 云端自动构建并发布 Release
 ├── requirements.txt
 ├── requirements-dev.txt
 ├── 使用说明.txt
