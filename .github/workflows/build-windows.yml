@@ -80,16 +80,25 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISPATCH_TAG: ${{ inputs.tag_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          $tag = "v1.0.0"
+          $tag = ""
           if ($env:EVENT_NAME -eq "workflow_dispatch" -and $env:DISPATCH_TAG) { $tag = $env:DISPATCH_TAG }
+          elseif ($env:REF_TYPE -eq "tag" -and $env:REF_NAME) { $tag = $env:REF_NAME }
+          elseif ($env:COMMIT_MSG -match 'v\d+\.\d+\.\d+') { $tag = $matches[0] }
+          if (-not $tag) { $tag = "v1.0.0" }
           Write-Host "Publishing release tag: $tag"
 
           $notes = @"
           ## 闪说语音（Windows 本地离线语音输入工具）
 
           **免安装 Python、内置离线模型，下载解压即用。**
+
+          ### 本次更新（v1.0.1）
+          - 修复：开机自启写入注册表的路径改为标准 Windows 反斜杠格式（`C:\Users\...\闪说.exe`），不再写正斜杠路径，避免个别系统版本无法拉起自启项。
 
           ### 下载与使用
           1. 下载下方附件 **`shan-shuo-windows-portable.zip`**（约 220 MB，已内置 SenseVoice 离线模型）。
@@ -102,6 +111,7 @@ jobs:
           - 本地离线识别（SenseVoice Small int8 + Silero VAD），不联网、不上传语音、无 API 费用。
           - 悬浮窗不抢输入框光标焦点；默认直接模拟键盘打字，不占剪贴板。
           - 支持停顿自动结束、连续听写逐句上屏、可自定义全局热键、麦克风切换与电平测试、识别历史。
+          - 设置里勾选“开机自动启动闪说”后，下次开机登录即自动驻留后台（托盘 + 悬浮条）。
 
           ### 常见问题
           - **说话没反应**：先检查耳机物理静音键，再进设置 → 切换麦克风 → 点「测试麦克风」看绿条是否跳动。
