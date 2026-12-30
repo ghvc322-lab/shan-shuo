@@ -19,7 +19,7 @@ from dialogs import HistoryDialog, SettingsDialog, get_dark_style
 from ui import FloatingPill, make_app_icon, save_ico
 
 APP_NAME = "闪说语音"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "ShanShuo"
 CONFIG_PATH = DATA_DIR / "config.json"
 HISTORY_PATH = DATA_DIR / "history.json"
@@ -93,6 +93,7 @@ class VoiceController(QObject):
         self._last_level = 0.0
         self._rec_start_ts = 0.0
         self._ui_token = 0
+        self._pill_auto_shown = False
 
         # 悬浮胶囊
         self.pill = FloatingPill(self.cfg["hotkey"], bool(self.cfg["always_on_top"]))
@@ -182,6 +183,29 @@ class VoiceController(QObject):
         except Exception:
             pass
 
+    def _ensure_pill_visible_for_session(self):
+        """悬浮条已收起时被唤起使用：临时显示悬浮条作为“正在使用”的提示。"""
+        if not self.pill.isVisible():
+            self._pill_auto_shown = True
+            self.pill.show()
+            self._fix_pill_win32()
+            self.pill.raise_()
+            self._refresh_tray_state()
+
+    def _auto_hide_pill_later(self, delay_ms: int = 2400):
+        if self._pill_auto_shown:
+            QTimer.singleShot(delay_ms, self._auto_hide_pill_now)
+
+    def _auto_hide_pill_now(self):
+        if not self._pill_auto_shown or self.recorder.is_recording:
+            return
+        if any(v > 0 for v in self._pending.values()):
+            return
+        self._pill_auto_shown = False
+        if self.pill.isVisible():
+            self.pill.hide()
+            self._refresh_tray_state()
+
     def _check_save_pos(self):
         if self.pill.isVisible():
             p = self.pill.pos()
@@ -224,11 +248,13 @@ class VoiceController(QObject):
 
     # ---------------- 窗口与菜单交互 ----------------
     def hide_pill(self):
+        self._pill_auto_shown = False
         self.pill.hide()
         self._refresh_tray_state()
         self.tray.showMessage(APP_NAME, f"悬浮条已收起，后台仍在运行。\n随时按 {self.cfg['hotkey']} 或 F8 说话，文字自动输入到光标处。", QSystemTrayIcon.MessageIcon.Information, 3500)
 
     def toggle_pill_visibility(self):
+        self._pill_auto_shown = False
         if self.pill.isVisible():
             self.pill.hide()
         else:
@@ -239,6 +265,7 @@ class VoiceController(QObject):
 
     def _on_tray_activated(self, reason):
         if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self._pill_auto_shown = False
             if not self.pill.isVisible():
                 self.pill.show()
                 self._fix_pill_win32()
@@ -296,6 +323,7 @@ class VoiceController(QObject):
             return
         if not self.model_ready:
             self._start_when_ready = True
+            self._ensure_pill_visible_for_session()
             self.pill.set_state("loading", "正在唤醒语音引擎…", "模型加载好后自动开始录音")
             return
         self.start_recording()
@@ -312,6 +340,8 @@ class VoiceController(QObject):
         if not ok:
             return
         self.hotkeys.set_esc_cancel(True)
+        self._ensure_pill_visible_for_session()
+        self.tray.setToolTip(f"{APP_NAME} v{APP_VERSION}（正在聆听）- 按 {self.cfg['hotkey']} 或 F8 结束")
         if self.cfg.get("continuous"):
             self.pill.set_state("recording", "连续听写中", "逐句上屏 · 再按热键停")
         elif self.cfg.get("auto_stop"):
@@ -327,10 +357,13 @@ class VoiceController(QObject):
         self._cancelled_sids.add(sid)
         self.recorder.cancel()
         self.recognizer.clear_queue()
+        self._pending.clear()
         self.hotkeys.set_esc_cancel(False)
         self._ui_token += 1
         self.pill.set_state("idle", "已取消本次语音", f"快捷键 {self.cfg['hotkey']} 或 F8 重新开始")
         QTimer.singleShot(1800, lambda: self.pill.set_state("idle") if not self.recorder.is_recording else None)
+        self._auto_hide_pill_later(2000)
+        self.tray.setToolTip(f"{APP_NAME} v{APP_VERSION} - 按 {self.cfg['hotkey']} 或 F8 说话")
 
     # ---------------- 回调 ----------------
     def _on_model_ready(self):
@@ -375,8 +408,11 @@ class VoiceController(QObject):
         elif reason == "no_speech":
             self.pill.set_state("idle", "没听到说话声", "去设置里切换麦克风，或检查耳机麦克风静音开关")
             QTimer.singleShot(3000, lambda: self.pill.set_state("idle") if not self.recorder.is_recording else None)
+            self._auto_hide_pill_later(3200)
         else:
             self.pill.set_state("idle", "未识别到文字", "请再试一次")
+            self._auto_hide_pill_later(2200)
+        self.tray.setToolTip(f"{APP_NAME} v{APP_VERSION} - 按 {self.cfg['hotkey']} 或 F8 说话")
 
     def _on_recognized(self, sid: int, text: str, ms: float, dur: float):
         self._pending[sid] = max(0, self._pending.get(sid, 1) - 1)
@@ -411,8 +447,10 @@ class VoiceController(QObject):
             self._ui_token += 1
             token = self._ui_token
             QTimer.singleShot(2200, lambda: self._restore_idle_if(token))
+            self._auto_hide_pill_later(2400)
         else:
             self.pill.set_state("idle", "文字已复制到剪贴板", tip or "按 Ctrl+V 粘贴")
+            self._auto_hide_pill_later(3000)
 
     def _on_empty_result(self, sid: int):
         self._pending[sid] = max(0, self._pending.get(sid, 1) - 1)
@@ -423,6 +461,7 @@ class VoiceController(QObject):
             self._ui_token += 1
             token = self._ui_token
             QTimer.singleShot(2200, lambda: self._restore_idle_if(token))
+            self._auto_hide_pill_later(2400)
 
     def _restore_idle_if(self, token: int):
         if token == self._ui_token and not self.recorder.is_recording:
@@ -431,6 +470,7 @@ class VoiceController(QObject):
     def _on_record_error(self, msg: str):
         self.pill.set_state("error", "录音异常", msg[:26])
         self.tray.showMessage(APP_NAME, msg, QSystemTrayIcon.MessageIcon.Warning, 6000)
+        self._auto_hide_pill_later(3200)
 
     def _on_hotkey_error(self, msg: str):
         self.tray.showMessage(APP_NAME, msg, QSystemTrayIcon.MessageIcon.Warning, 6000)
