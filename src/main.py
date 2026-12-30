@@ -19,6 +19,7 @@ from dialogs import HistoryDialog, SettingsDialog, get_dark_style
 from ui import FloatingPill, make_app_icon, save_ico
 
 APP_NAME = "闪说语音"
+APP_VERSION = "1.1.0"
 DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "ShanShuo"
 CONFIG_PATH = DATA_DIR / "config.json"
 HISTORY_PATH = DATA_DIR / "history.json"
@@ -107,7 +108,7 @@ class VoiceController(QObject):
         self._place_pill_initial()
 
         # 弹窗（按需创建复用）
-        self.settings_dlg = SettingsDialog()
+        self.settings_dlg = SettingsDialog(APP_VERSION)
         self.settings_dlg.setWindowIcon(make_app_icon())
         self.settings_dlg.saved.connect(self.apply_config)
         self.settings_dlg.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
@@ -149,7 +150,7 @@ class VoiceController(QObject):
 
         # 托盘图标
         self.tray = QSystemTrayIcon(make_app_icon(), self.app)
-        self.tray.setToolTip(f"{APP_NAME} - 按 Alt+V 或 F8 说话")
+        self.tray.setToolTip(f"{APP_NAME} v{APP_VERSION} - 按 Alt+V 或 F8 说话")
         self._build_tray_menu()
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
@@ -215,6 +216,9 @@ class VoiceController(QObject):
         self.act_show_pill.triggered.connect(self.toggle_pill_visibility)
         m.addAction(self.act_show_pill)
         m.addSeparator()
+        self.act_version = QAction(f"闪说语音 v{APP_VERSION}", m)
+        self.act_version.setEnabled(False)
+        m.addAction(self.act_version)
         m.addAction("退出闪说", self.quit_app)
         self.tray.setContextMenu(m)
 
@@ -281,7 +285,7 @@ class VoiceController(QObject):
         self._fix_pill_win32()
         if new_cfg.get("hotkey") and new_cfg["hotkey"] != old_hotkey:
             self.hotkeys.rebind(new_cfg["hotkey"])
-        self.tray.setToolTip(f"{APP_NAME} - 按 {self.cfg['hotkey']} 或 F8 说话")
+        self.tray.setToolTip(f"{APP_NAME} v{APP_VERSION} - 按 {self.cfg['hotkey']} 或 F8 说话")
 
     # ---------------- 录音状态控制 ----------------
     def toggle_recording(self):
@@ -331,7 +335,7 @@ class VoiceController(QObject):
     # ---------------- 回调 ----------------
     def _on_model_ready(self):
         self.model_ready = True
-        self.tray.setToolTip(f"{APP_NAME}（就绪）- 按 {self.cfg['hotkey']} 或 F8 说话")
+        self.tray.setToolTip(f"{APP_NAME} v{APP_VERSION}（就绪）- 按 {self.cfg['hotkey']} 或 F8 说话")
         if self._start_when_ready:
             self._start_when_ready = False
             self.start_recording()
