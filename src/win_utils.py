@@ -430,7 +430,7 @@ def set_autostart(enabled: bool, exe_path: str | None = None) -> bool:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
             if enabled:
-                target = exe_path or (Path(__import__("sys").executable).resolve().as_posix() if getattr(__import__("sys"), "frozen", False) else "")
+                target = exe_path or (str(Path(__import__("sys").executable).resolve()) if getattr(__import__("sys"), "frozen", False) else "")
                 if not target:
                     return False
                 winreg.SetValueEx(key, "ShanShuoVoice", 0, winreg.REG_SZ, f'"{target}"')
