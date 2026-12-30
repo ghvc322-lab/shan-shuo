@@ -179,9 +179,10 @@ class SettingsDialog(QDialog):
     saved = Signal(dict)
     hotkeyChanged = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, version: str = "", parent=None):
         super().__init__(parent)
-        self.setWindowTitle("闪说语音 · 设置")
+        self._version = version
+        self.setWindowTitle(f"闪说语音 v{version} · 设置" if version else "闪说语音 · 设置")
         self.setWindowFlags(Qt.WindowType.Window)
         self.setStyleSheet(get_dark_style())
         self.resize(620, 720)
@@ -303,6 +304,9 @@ class SettingsDialog(QDialog):
         vbox_content.addStretch(1)
 
         btn_row = QHBoxLayout()
+        self.version_label = QLabel(f"当前版本 v{version}" if version else "")
+        self.version_label.setObjectName("muted")
+        btn_row.addWidget(self.version_label)
         btn_row.addStretch(1)
         cancel_btn = QPushButton("取消")
         cancel_btn.clicked.connect(self.reject)
