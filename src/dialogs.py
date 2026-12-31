@@ -265,8 +265,10 @@ class SettingsDialog(QDialog):
         c4 = Card("识别文字细节")
         self.emoji_cb = QCheckBox("自动过滤语气表情符号（避免说话语气自动变成 😊 表情）")
         self.punct_cb = QCheckBox("去掉标点符号（只输出纯文字）")
+        self.end_punct_cb = QCheckBox("去掉句末的标点符号（保留句中的逗号等，默认勾选）")
         c4.vbox.addWidget(self.emoji_cb)
         c4.vbox.addWidget(self.punct_cb)
+        c4.vbox.addWidget(self.end_punct_cb)
         vbox_content.addWidget(c4)
 
         # 5 麦克风
@@ -349,6 +351,7 @@ class SettingsDialog(QDialog):
         self.enter_cb.setChecked(bool(cfg.get("auto_enter", False)))
         self.emoji_cb.setChecked(bool(cfg.get("strip_emoji", True)))
         self.punct_cb.setChecked(bool(cfg.get("strip_punct", False)))
+        self.end_punct_cb.setChecked(bool(cfg.get("strip_end_punct", True)))
         self._refresh_mics(cfg.get("mic_name", ""))
         self.top_cb.setChecked(bool(cfg.get("always_on_top", True)))
         self.autostart_cb.setChecked(win_utils.is_autostart_enabled())
@@ -407,6 +410,7 @@ class SettingsDialog(QDialog):
             "auto_enter": self.enter_cb.isChecked(),
             "strip_emoji": self.emoji_cb.isChecked(),
             "strip_punct": self.punct_cb.isChecked(),
+            "strip_end_punct": self.end_punct_cb.isChecked(),
             "mic_name": self.mic_combo.currentData() or "",
             "always_on_top": self.top_cb.isChecked(),
         }

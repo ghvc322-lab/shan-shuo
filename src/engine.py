@@ -76,7 +76,7 @@ def _resample_linear(audio: np.ndarray, src_sr: int, dst_sr: int = SAMPLE_RATE) 
     return np.interp(x_new, x_old, audio).astype(np.float32)
 
 
-def clean_text(text: str, strip_punct: bool = False, strip_emoji: bool = True) -> str:
+def clean_text(text: str, strip_punct: bool = False, strip_emoji: bool = True, strip_end_punct: bool = False) -> str:
     text = re.sub(r"<\|[^|>]+\|>", "", text or "")
     text = text.strip()
     # 中文汉字之间多余空格去掉，中文标点前的空格去掉
@@ -93,6 +93,9 @@ def clean_text(text: str, strip_punct: bool = False, strip_emoji: bool = True) -
             "",
             text,
         ).strip()
+    if strip_end_punct:
+        # 只去掉句子末尾的标点/符号，保留句中逗号等
+        text = re.sub(r"[\s，。！？、；：,.!?;:…—–~～\-\"'“”‘’（）()\[\]【】《》〈〉]+", "", text).strip()
     return text
 
 
@@ -447,7 +450,12 @@ class RecognizerWorker(QObject):
                 self._rec.decode_stream(s)
                 dt_ms = (time.perf_counter() - t0) * 1000.0
                 raw = s.result.text if s.result else ""
-                text = clean_text(raw, bool(cfg.get("strip_punct", False)), bool(cfg.get("strip_emoji", True)))
+                text = clean_text(
+                    raw,
+                    bool(cfg.get("strip_punct", False)),
+                    bool(cfg.get("strip_emoji", True)),
+                    bool(cfg.get("strip_end_punct", True)),
+                )
                 dur = len(audio) / SAMPLE_RATE
                 if text:
                     try:
