@@ -19,7 +19,7 @@ from dialogs import HistoryDialog, SettingsDialog, get_dark_style
 from ui import FloatingPill, make_app_icon, save_ico
 
 APP_NAME = "闪说语音"
-APP_VERSION = "1.1.3"
+APP_VERSION = "1.1.4"
 DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "ShanShuo"
 CONFIG_PATH = DATA_DIR / "config.json"
 HISTORY_PATH = DATA_DIR / "history.json"
@@ -76,7 +76,10 @@ def load_history() -> list[dict]:
 
 def save_history(items: list[dict]) -> None:
     try:
-        HISTORY_PATH.write_text(json.dumps(items[-100:], ensure_ascii=False, indent=2), encoding="utf-8")
+        # 紧凑写入，少占磁盘 IO
+        HISTORY_PATH.write_text(
+            json.dumps(items[-100:], ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
+        )
     except Exception:
         pass
 
@@ -95,6 +98,7 @@ class VoiceController(QObject):
         self._rec_start_ts = 0.0
         self._ui_token = 0
         self._pill_auto_shown = False
+        self._last_title_text = ""
 
         # 悬浮胶囊
         self.pill = FloatingPill(self.cfg["hotkey"], bool(self.cfg["always_on_top"]))
@@ -109,11 +113,8 @@ class VoiceController(QObject):
 
         self._place_pill_initial()
 
-        # 弹窗（按需创建复用）
-        self.settings_dlg = SettingsDialog(APP_VERSION)
-        self.settings_dlg.setWindowIcon(make_app_icon())
-        self.settings_dlg.saved.connect(self.apply_config)
-        self.settings_dlg.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+        # 弹窗按需创建（首次打开设置/历史时才构建，减少启动耗时与常驻内存）
+        self.settings_dlg = None
         self.history_dlg = None
 
         # 识别引擎与录音器
@@ -137,13 +138,13 @@ class VoiceController(QObject):
         self.hotkeys.escTriggered.connect(self.cancel_recording)
         self.hotkeys.error.connect(self._on_hotkey_error)
 
-        # 定时器：刷新录音计时与律动条
+        # 定时器：只在录音期间驱动录音计时与律动条（约 30 帧/秒），空闲时完全停止，后台不唤醒 CPU
         self.ui_timer = QTimer(self)
-        self.ui_timer.setInterval(60)
+        self.ui_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.ui_timer.setInterval(33)
         self.ui_timer.timeout.connect(self._tick_ui)
-        self.ui_timer.start()
 
-        # 位置保存定时检查
+        # 位置保存定时检查（开销极小，仅在悬浮条被拖动后写入一次配置）
         self._last_saved_pos = self.pill.pos()
         self.pos_timer = QTimer(self)
         self.pos_timer.setInterval(1500)
@@ -294,6 +295,12 @@ class VoiceController(QObject):
         self.pill.set_continuous_state(bool(self.cfg.get("continuous")))
 
     def open_settings(self):
+        if self.settings_dlg is None:
+            dlg = SettingsDialog(APP_VERSION)
+            dlg.setWindowIcon(make_app_icon())
+            dlg.saved.connect(self.apply_config)
+            dlg.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+            self.settings_dlg = dlg
         self.settings_dlg.open_for(self.cfg)
 
     def open_history(self):
@@ -342,6 +349,8 @@ class VoiceController(QObject):
             return
         self.hotkeys.set_esc_cancel(True)
         self._ensure_pill_visible_for_session()
+        self._last_title_text = ""
+        self.ui_timer.start()
         self.tray.setToolTip(f"{APP_NAME} v{APP_VERSION}（正在聆听）- 按 {self.cfg['hotkey']} 或 F8 结束")
         if self.cfg.get("continuous"):
             self.pill.set_state("recording", "连续听写中", "逐句上屏 · 再按热键停")
@@ -361,6 +370,7 @@ class VoiceController(QObject):
         self._pending.clear()
         self.hotkeys.set_esc_cancel(False)
         self._ui_token += 1
+        self._stop_rec_ui()
         self.pill.set_state("idle", "已取消本次语音", f"快捷键 {self.cfg['hotkey']} 或 F8 重新开始")
         QTimer.singleShot(1800, lambda: self.pill.set_state("idle") if not self.recorder.is_recording else None)
         self._auto_hide_pill_later(2000)
@@ -383,13 +393,23 @@ class VoiceController(QObject):
     def _on_level(self, level: float):
         self._last_level = level
 
+    def _stop_rec_ui(self):
+        """录音结束：停掉界面刷新定时器，律动条恢复静止灰色，空闲时后台零唤醒。"""
+        self.ui_timer.stop()
+        self.pill.wave.tick(0.0, False)
+
     def _tick_ui(self):
-        recording = self.recorder.is_recording
-        self.pill.wave.tick(self._last_level, recording)
-        if recording:
-            sec = time.time() - self._rec_start_ts
-            mode_label = "连续听写中" if self.cfg.get("continuous") else "正在聆听"
-            self.pill.title_label.setText(f"{mode_label}  {sec:.1f}s")
+        if not self.recorder.is_recording:
+            self.ui_timer.stop()
+            return
+        if self.pill.isVisible():
+            self.pill.wave.tick(self._last_level, True)
+        sec = time.time() - self._rec_start_ts
+        mode_label = "连续听写中" if self.cfg.get("continuous") else "正在聆听"
+        txt = f"{mode_label}  {sec:.1f}s"
+        if txt != self._last_title_text:
+            self._last_title_text = txt
+            self.pill.title_label.setText(txt)
 
     def _on_segment(self, sid: int, audio):
         self._pending[sid] = self._pending.get(sid, 0) + 1
@@ -400,6 +420,7 @@ class VoiceController(QObject):
     def _on_session_finished(self, sid: int, reason: str):
         self.hotkeys.set_esc_cancel(False)
         self._last_level = 0.0
+        self._stop_rec_ui()
         self._refresh_tray_state()
         if reason == "cancel" or sid in self._cancelled_sids:
             return
@@ -420,12 +441,26 @@ class VoiceController(QObject):
         if sid in self._cancelled_sids:
             return
 
-        # 文字自动注入当前前台输入框
+        # 先把文字注入当前前台输入框，界面提示与历史记录稍后再更新，体感更快
         ok, tip = win_utils.inject_text(
             text,
             method=self.cfg.get("input_method", "sendinput"),
             auto_enter=bool(self.cfg.get("auto_enter", False)),
         )
+
+        if self.recorder.is_recording:
+            # 连续模式下仍在听下一句，只更新副标题不打断录音提示
+            self.pill.sub_label.setText(f"已输入上一句（{ms / 1000:.2f}s）：{text[:16]}")
+        elif ok:
+            short = text if len(text) <= 12 else text[:12] + "…"
+            self.pill.set_state("done", short, f"{ms / 1000:.2f}s 极速识别 · 已自动输入")
+            self._ui_token += 1
+            token = self._ui_token
+            QTimer.singleShot(2200, lambda: self._restore_idle_if(token))
+            self._auto_hide_pill_later(2400)
+        else:
+            self.pill.set_state("idle", "文字已复制到剪贴板", tip or "按 Ctrl+V 粘贴")
+            self._auto_hide_pill_later(3000)
 
         entry = {
             "time": datetime.now().strftime("%H:%M:%S"),
@@ -436,22 +471,6 @@ class VoiceController(QObject):
         self.history.append(entry)
         self.history = self.history[-100:]
         save_history(self.history)
-
-        if self.recorder.is_recording:
-            # 连续模式下仍在听下一句，只更新副标题不打断录音提示
-            self.pill.sub_label.setText(f"已输入上一句（{ms / 1000:.2f}s）：{text[:16]}")
-            return
-
-        if ok:
-            short = text if len(text) <= 12 else text[:12] + "…"
-            self.pill.set_state("done", short, f"{ms / 1000:.2f}s 极速识别 · 已自动输入")
-            self._ui_token += 1
-            token = self._ui_token
-            QTimer.singleShot(2200, lambda: self._restore_idle_if(token))
-            self._auto_hide_pill_later(2400)
-        else:
-            self.pill.set_state("idle", "文字已复制到剪贴板", tip or "按 Ctrl+V 粘贴")
-            self._auto_hide_pill_later(3000)
 
     def _on_empty_result(self, sid: int):
         self._pending[sid] = max(0, self._pending.get(sid, 1) - 1)
@@ -469,6 +488,7 @@ class VoiceController(QObject):
             self.pill.set_state("idle")
 
     def _on_record_error(self, msg: str):
+        self._stop_rec_ui()
         self.pill.set_state("error", "录音异常", msg[:26])
         self.tray.showMessage(APP_NAME, msg, QSystemTrayIcon.MessageIcon.Warning, 6000)
         self._auto_hide_pill_later(3200)
