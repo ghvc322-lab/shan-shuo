@@ -19,7 +19,7 @@ from dialogs import HistoryDialog, SettingsDialog, get_dark_style
 from ui import FloatingPill, make_app_icon, save_ico
 
 APP_NAME = "闪说语音"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "ShanShuo"
 CONFIG_PATH = DATA_DIR / "config.json"
 HISTORY_PATH = DATA_DIR / "history.json"
@@ -33,6 +33,7 @@ DEFAULT_CFG = {
     "auto_enter": False,
     "strip_punct": False,
     "strip_emoji": True,
+    "strip_end_punct": True,
     "mic_name": "",
     "always_on_top": True,
     "widget_pos": None,
