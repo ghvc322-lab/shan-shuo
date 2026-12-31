@@ -423,25 +423,62 @@ def acquire_single_instance() -> bool:
 
 
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_AUTOSTART_TASK = "ShanShuoVoiceAutoStart"
+
+
+def _run_hidden(cmd: list[str], timeout: float = 25.0) -> int:
+    import subprocess
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0
+        proc = subprocess.run(cmd, startupinfo=si, creationflags=flags, capture_output=True, timeout=timeout)
+        return int(proc.returncode)
+    except Exception:
+        return -1
+
+
+def _sync_autostart_task(enabled: bool, target: str | None = None) -> bool:
+    """同时维护“任务计划程序”里的登录启动任务（比 Run 注册表更稳，不怕资源管理器启动项排队被跳过）。"""
+    schtasks = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "schtasks.exe")
+    if enabled:
+        if not target:
+            return False
+        rc = _run_hidden([
+            schtasks, "/Create", "/TN", _AUTOSTART_TASK, "/TR", f'"{target}"',
+            "/SC", "ONLOGON", "/RL", "LIMITED", "/F",
+        ])
+        return rc == 0
+    _run_hidden([schtasks, "/Delete", "/TN", _AUTOSTART_TASK, "/F"])
+    return True
+
+
+def _autostart_task_exists() -> bool:
+    schtasks = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "schtasks.exe")
+    return _run_hidden([schtasks, "/Query", "/TN", _AUTOSTART_TASK]) == 0
 
 
 def set_autostart(enabled: bool, exe_path: str | None = None) -> bool:
     import winreg
+    target = exe_path or (str(Path(__import__("sys").executable).resolve()) if getattr(__import__("sys"), "frozen", False) else "")
+    if enabled and not target:
+        return False
+    ok_run = False
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
             if enabled:
-                target = exe_path or (str(Path(__import__("sys").executable).resolve()) if getattr(__import__("sys"), "frozen", False) else "")
-                if not target:
-                    return False
                 winreg.SetValueEx(key, "ShanShuoVoice", 0, winreg.REG_SZ, f'"{target}"')
             else:
                 try:
                     winreg.DeleteValue(key, "ShanShuoVoice")
                 except FileNotFoundError:
                     pass
-        return True
+        ok_run = True
     except Exception:
-        return False
+        ok_run = False
+    _sync_autostart_task(enabled, target)
+    return ok_run
 
 
 def is_autostart_enabled() -> bool:
@@ -451,4 +488,5 @@ def is_autostart_enabled() -> bool:
             winreg.QueryValueEx(key, "ShanShuoVoice")
             return True
     except Exception:
-        return False
+        pass
+    return _autostart_task_exists()
