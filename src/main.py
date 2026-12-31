@@ -19,7 +19,7 @@ from dialogs import HistoryDialog, SettingsDialog, get_dark_style
 from ui import FloatingPill, make_app_icon, save_ico
 
 APP_NAME = "闪说语音"
-APP_VERSION = "1.1.4"
+APP_VERSION = "1.1.5"
 DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "ShanShuo"
 CONFIG_PATH = DATA_DIR / "config.json"
 HISTORY_PATH = DATA_DIR / "history.json"
@@ -80,6 +80,22 @@ def save_history(items: list[dict]) -> None:
         HISTORY_PATH.write_text(
             json.dumps(items[-100:], ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
         )
+    except Exception:
+        pass
+
+
+def trim_working_set() -> None:
+    """把进程工作集交还给系统（任务管理器里看到的内存占用大幅下降）。
+    模型数据仍留在系统内存缓存里，下次识别时自动换回，实测几乎不影响速度。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        psapi.EmptyWorkingSet.argtypes = [wintypes.HANDLE]
+        psapi.EmptyWorkingSet.restype = wintypes.BOOL
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        psapi.EmptyWorkingSet(kernel32.GetCurrentProcess())
     except Exception:
         pass
 
@@ -151,6 +167,11 @@ class VoiceController(QObject):
         self.pos_timer.timeout.connect(self._check_save_pos)
         self.pos_timer.start()
 
+        # 空闲内存整理：一段时间不说话就把工作集还给系统，任务管理器里常驻内存大幅下降
+        self.mem_timer = QTimer(self)
+        self.mem_timer.setSingleShot(True)
+        self.mem_timer.timeout.connect(self._trim_memory_if_idle)
+
         # 托盘图标
         self.tray = QSystemTrayIcon(make_app_icon(), self.app)
         self.tray.setToolTip(f"{APP_NAME} v{APP_VERSION} - 按 Alt+V 或 F8 说话")
@@ -207,6 +228,26 @@ class VoiceController(QObject):
         if self.pill.isVisible():
             self.pill.hide()
             self._refresh_tray_state()
+
+    def _arm_mem_trim(self, delay_ms: int = 90000):
+        """空闲 1.5 分钟后整理一次工作集；每次说话/识别完成后重新计时。"""
+        try:
+            self.mem_timer.start(delay_ms)
+        except Exception:
+            pass
+
+    def _trim_memory_if_idle(self):
+        if self.recorder.is_recording or any(v > 0 for v in self._pending.values()):
+            self.mem_timer.start(30000)
+            return
+        try:
+            for dlg in (self.settings_dlg, self.history_dlg):
+                if dlg is not None and dlg.isVisible():
+                    self.mem_timer.start(30000)
+                    return
+        except Exception:
+            pass
+        trim_working_set()
 
     def _check_save_pos(self):
         if self.pill.isVisible():
@@ -385,6 +426,7 @@ class VoiceController(QObject):
             self.start_recording()
         elif not self.recorder.is_recording:
             self.pill.set_state("idle")
+        self._arm_mem_trim()
 
     def _on_model_failed(self, msg: str):
         self.pill.set_state("error", "引擎加载失败", msg[:30])
@@ -422,6 +464,7 @@ class VoiceController(QObject):
         self._last_level = 0.0
         self._stop_rec_ui()
         self._refresh_tray_state()
+        self._arm_mem_trim()
         if reason == "cancel" or sid in self._cancelled_sids:
             return
         pend = self._pending.get(sid, 0)
@@ -471,6 +514,7 @@ class VoiceController(QObject):
         self.history.append(entry)
         self.history = self.history[-100:]
         save_history(self.history)
+        self._arm_mem_trim()
 
     def _on_empty_result(self, sid: int):
         self._pending[sid] = max(0, self._pending.get(sid, 1) - 1)
@@ -482,6 +526,7 @@ class VoiceController(QObject):
             token = self._ui_token
             QTimer.singleShot(2200, lambda: self._restore_idle_if(token))
             self._auto_hide_pill_later(2400)
+        self._arm_mem_trim()
 
     def _restore_idle_if(self, token: int):
         if token == self._ui_token and not self.recorder.is_recording:
@@ -509,6 +554,7 @@ class VoiceController(QObject):
         try:
             self.ui_timer.stop()
             self.pos_timer.stop()
+            self.mem_timer.stop()
         except Exception:
             pass
         try:
