@@ -16,6 +16,14 @@ from PySide6.QtCore import QObject, Signal
 
 SAMPLE_RATE = 16000
 
+# 输入设备枚举缓存：避免每次开始录音都重新枚举 PortAudio 设备（省掉每次启动的耗时）
+_DEV_CACHE: dict = {"ts": 0.0, "list": []}
+_DEV_TTL = 8.0
+
+# Silero VAD 模型缓存：模型只创建一次，之后每次说话复用并 reset，省掉每次录音重新加载的开销
+_VAD_CACHE: dict = {}
+_VAD_LOCK = threading.Lock()
+
 
 def find_model_dir() -> Path:
     candidates = []
@@ -31,7 +39,10 @@ def find_model_dir() -> Path:
     return candidates[-1]
 
 
-def list_input_devices() -> list[dict]:
+def list_input_devices(force: bool = False) -> list[dict]:
+    now = time.monotonic()
+    if not force and _DEV_CACHE["list"] and (now - _DEV_CACHE["ts"]) < _DEV_TTL:
+        return list(_DEV_CACHE["list"])
     out = []
     seen_names = set()
     skip_keywords = ("映射器", "主声音捕获驱动程序", "Microsoft Sound Mapper")
@@ -51,7 +62,9 @@ def list_input_devices() -> list[dict]:
             })
     except Exception:
         pass
-    return out
+    _DEV_CACHE["list"] = out
+    _DEV_CACHE["ts"] = now
+    return list(out)
 
 
 def resolve_input_device(mic_name: str) -> int | None:
@@ -99,20 +112,35 @@ def clean_text(text: str, strip_punct: bool = False, strip_emoji: bool = True, s
     return text
 
 
+def _get_vad(vad_path: str):
+    """获取（并缓存）Silero VAD 模型实例；多次使用之间只需 reset 即可复用。"""
+    with _VAD_LOCK:
+        vad = _VAD_CACHE.get(vad_path)
+        if vad is None:
+            cfg = sherpa_onnx.VadModelConfig()
+            cfg.silero_vad.model = str(vad_path)
+            cfg.silero_vad.threshold = 0.5
+            cfg.silero_vad.min_silence_duration = 0.18
+            cfg.silero_vad.min_speech_duration = 0.12
+            cfg.silero_vad.max_speech_duration = 20.0
+            cfg.sample_rate = SAMPLE_RATE
+            cfg.num_threads = 1
+            vad = sherpa_onnx.VadModel.create(cfg)
+            _VAD_CACHE[vad_path] = vad
+        return vad
+
+
 class Segmenter:
     """基于 Silero VAD 的语音分段器：停顿自动断句 / 单句自动结束 / 手动结束裁剪静音。"""
 
     def __init__(self, vad_path: str, mode: str = "single", auto_stop: bool = True,
                  silence_sec: float = 0.8, max_segment_sec: float = 40.0):
-        cfg = sherpa_onnx.VadModelConfig()
-        cfg.silero_vad.model = str(vad_path)
-        cfg.silero_vad.threshold = 0.5
-        cfg.silero_vad.min_silence_duration = 0.18
-        cfg.silero_vad.min_speech_duration = 0.12
-        cfg.silero_vad.max_speech_duration = 20.0
-        cfg.sample_rate = SAMPLE_RATE
-        cfg.num_threads = 1
-        self.vad = sherpa_onnx.VadModel.create(cfg)
+        # 复用常驻的 VAD 实例，每次开始说话不再重新加载模型
+        self.vad = _get_vad(str(vad_path))
+        try:
+            self.vad.reset()
+        except Exception:
+            pass
         self.ws = int(self.vad.window_size()) or 512
         self.mode = mode  # "single" 或 "continuous"
         self.auto_stop = auto_stop
@@ -312,21 +340,22 @@ class AudioRecorder(QObject):
             dev = resolve_input_device(cfg.get("mic_name", ""))
             src_sr = SAMPLE_RATE
             try:
+                # 32ms 一块，停顿检测和自动结束更跟手
                 stream = sd.InputStream(device=dev, samplerate=SAMPLE_RATE, channels=1,
-                                        dtype="float32", blocksize=1024)
+                                        dtype="float32", blocksize=512)
                 stream.start()
             except Exception:
                 info = sd.query_devices(dev if dev is not None else sd.default.device[0], "input")
                 src_sr = int(info.get("default_samplerate", 44100))
                 stream = sd.InputStream(device=dev, samplerate=src_sr, channels=1,
-                                        dtype="float32", blocksize=max(1024, int(src_sr * 0.064)))
+                                        dtype="float32", blocksize=max(512, int(src_sr * 0.032)))
                 stream.start()
 
             last_level_ts = 0.0
             t_start = time.time()
             while not self._stop_ev.is_set():
                 try:
-                    data, _overflow = stream.read(1024 if src_sr == SAMPLE_RATE else stream.blocksize)
+                    data, _overflow = stream.read(stream.blocksize)
                 except Exception:
                     if self._stop_ev.is_set() or self._cancel_ev.is_set():
                         break
@@ -412,10 +441,13 @@ class RecognizerWorker(QObject):
 
     def _load(self):
         model_dir = self._model_dir
+        # 线程数按 CPU 核心数自适应，避免小机器上线程过多反而更慢/更占资源
+        cpu = os.cpu_count() or 4
+        threads = max(2, min(4, cpu))
         rec = sherpa_onnx.OfflineRecognizer.from_sense_voice(
             model=str(model_dir / "sense-voice" / "model.int8.onnx"),
             tokens=str(model_dir / "sense-voice" / "tokens.txt"),
-            num_threads=4,
+            num_threads=threads,
             provider="cpu",
             language="auto",
             use_itn=True,
